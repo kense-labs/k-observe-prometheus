@@ -5,7 +5,7 @@ import net;
 import os;
 struct Label { key: u8[..128], value: u8[..512] }
 fn prometheus_diagnostic(rc: i64) -> const u8[:] {
-    if rc == 0 { return "ok"; } if rc == 1 { return "invalid metric or label"; } if rc == 2 { return "inconsistent histogram"; } if rc == 3 { return "output budget exceeded"; } if rc == 4 { return "invalid scrape"; } return "transport failed";
+    if rc == 0 { return "ok"; } if rc == 1 { return "invalid metric or label"; } if rc == 2 { return "inconsistent histogram"; } if rc == 3 { return "output budget exceeded"; } if rc == 4 { return "invalid scrape"; } if rc == 6 { return "missing reload timestamp"; } if rc == 7 { return "missing reload counter"; } if rc == 8 { return "reload clock ahead"; } if rc == 9 { return "reload pending"; } if rc == 10 { return "reload timeout"; } return "transport failed";
 }
 fn identifier(s: const u8[:], metric: bool) -> bool {
     if s.len == 0 || s.len > 255 || (!metric && starts_with(s, "__")) { return false; }
@@ -209,4 +209,134 @@ fn gather(r: const Registry&, limit: i64, out: u8[>..]&) -> i64 {
         if data.len > bound { return 3; }
     }
     out.clear(); out.append(data); return 0;
+}
+
+struct Reload { updated: i64 = 0, successes: i64 = 0 }
+
+fn blank(c: u8) -> bool { return c == 32 || c == 9; }
+fn spaces(row: const u8[:], pos: i64) -> i64 {
+    var i = pos; while i < row.len && blank(row[i]) { i += 1; } return i;
+}
+
+// Parse the traditional text label set without treating quoted commas as separators.
+fn reload_labels(row: const u8[:], pos: i64) -> i64, bool {
+    if pos == row.len || row[pos] != 123 { return pos, false; }
+    var i = spaces(row, pos + 1);
+    var keys: u8[..255][..64] = [];
+    var success = false;
+    while i < row.len && row[i] != 125 {
+        let begin = i;
+        while i < row.len && row[i] != 61 && !blank(row[i]) { i += 1; }
+        let key = row[begin..i];
+        if keys.len >= 64 || !identifier(key, false) { return -1, false; }
+        for item in keys { if item[..] == key { return -1, false; } }
+        var copy: u8[..255] = []; copy.append(key); keys.push(copy);
+        i = spaces(row, i);
+        if i == row.len || row[i] != 61 { return -1, false; }
+        i = spaces(row, i + 1);
+        if i == row.len || row[i] != 34 { return -1, false; }
+        i += 1;
+        let first = i;
+        while i < row.len && row[i] != 34 {
+            if row[i] == 92 {
+                i += 1;
+                if i == row.len || (row[i] != 110 && row[i] != 34 && row[i] != 92) { return -1, false; }
+            }
+            i += 1;
+        }
+        if i == row.len { return -1, false; }
+        if key == "status" { success = row[first..i] == "success"; }
+        i = spaces(row, i + 1);
+        if i < row.len && row[i] == 125 { break; }
+        if i == row.len || row[i] != 44 { return -1, false; }
+        i = spaces(row, i + 1);
+    }
+    if i == row.len { return -1, false; }
+    return i + 1, success;
+}
+
+fn reload_value(row: const u8[:], pos: i64) -> i64 {
+    if pos < 0 || pos >= row.len || !blank(row[pos]) { return -1; }
+    let first = spaces(row, pos);
+    var i = first;
+    while i < row.len && !blank(row[i]) { i += 1; }
+    if i == first || i - first > 64 { return -1; }
+    var token = str(row[first..i]);
+    let v, ok = parse_flt(token[..]);
+    if !ok || !(v >= 0.0 && v < 9223372036854775808.0) { return -1; }
+    i = spaces(row, i);
+    if i < row.len {
+        let stamp = trim_end(row[i..]);
+        let _, valid = parse_int(stamp);
+        if !valid { return -1; }
+    }
+    return v as! i64;
+}
+
+// Read the first timestamp gauge and the last success counter in scrape order.
+fn reload_metrics(data: const u8[:], initial: bool, now: i64, result: Reload&) -> i64 {
+    if data.len > 8388608 || now < 0 || !metric_utf8::valid(data) || contains(data, 0) { return 4; }
+    let gauge = "apiserver_encryption_config_controller_automatic_reload_last_timestamp_seconds";
+    let total = "apiserver_encryption_config_controller_automatic_reloads_total";
+    var have_time = false; var have_total = false;
+    var time_type = false; var total_type = false;
+    var next = Reload { .. };
+    var at = 0;
+    while at < data.len {
+        let len = find(data[at..], "\n");
+        if len < 0 { return 4; }
+        let row = trim(data[at..at + len]); at += len + 1;
+        if row.len == 0 { continue; }
+        let meta = starts_with(row, "# TYPE ");
+        let begin = if meta { spaces(row, 7) } else { 0 };
+        if !starts_with(row[begin..], "apiserver_encryption_config_controller_automatic_reload") { continue; }
+        var end = begin;
+        while end < row.len && !blank(row[end]) && row[end] != 123 { end += 1; }
+        let name = row[begin..end];
+        if name != gauge && name != total { continue; }
+        if meta {
+            let kind = row[spaces(row, end)..];
+            if name == gauge {
+                if time_type || have_time || kind != "gauge" { return 4; }
+                time_type = true;
+            } else {
+                if total_type || have_total || kind != "counter" { return 4; }
+                total_type = true;
+            }
+            continue;
+        }
+        let field = spaces(row, end);
+        let pos, success = reload_labels(row, field);
+        let value = reload_value(row, if field < row.len && row[field] == 123 { pos } else { end });
+        if value < 0 { return 4; }
+        if name == gauge {
+            if !time_type { return 4; }
+            if !have_time { next.updated = value; }
+            have_time = true;
+        } else {
+            if !total_type { return 4; }
+            if success { next.successes = value; }
+            have_total = true;
+        }
+    }
+    if !(initial && !have_time && !have_total) {
+        if !have_time { return 6; }
+        if !have_total { return 7; }
+        if next.updated > now { return 8; }
+    }
+    result = next;
+    return 0;
+}
+
+// One attempt. The caller owns the monotonic clock, sleep and transport.
+fn poll_reload(data: const u8[:], now: i64, elapsed_ms: i64, baseline: Reload, result: Reload&) -> i64 {
+    if elapsed_ms < 0 || baseline.updated < 0 || baseline.successes < 0 { return 4; }
+    if elapsed_ms >= 120000 { return 10; }
+    var candidate = Reload { .. };
+    let rc = reload_metrics(data, false, now, candidate);
+    if rc == 6 || rc == 7 { return 9; }
+    if rc != 0 { return rc; }
+    if candidate.updated <= baseline.updated || candidate.successes <= baseline.successes { return 9; }
+    result = candidate;
+    return 0;
 }

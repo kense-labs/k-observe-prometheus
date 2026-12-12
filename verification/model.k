@@ -66,4 +66,30 @@ fn main() {
         var data = str(""); let rc = observe_prometheus::gather(registry, 1024, data);
         law(n, true, ok && rc == 0, ends_with(data, str("} ", expected_ns[i], "\n"))); n += 1;
     }
+    let gauge = "apiserver_encryption_config_controller_automatic_reload_last_timestamp_seconds";
+    let total = "apiserver_encryption_config_controller_automatic_reloads_total";
+    let times = ["", "9.75", "1.01e+01", "11", "NaN"];
+    let counters = ["", "{status=\"failure\"} 9", "{status=\"success\"} 2", "{status=\"success\",status=\"failure\"} 5", "{status=\"success\"} +Inf"];
+    let seconds = [0, 9, 10, 11, 0];
+    for a in times.len { for b in counters.len { for initial in 2 { for order in 2 {
+        var t = str(""); var c = str("");
+        if a > 0 { t.append(str("# TYPE ", gauge, " gauge\n", gauge, " ", times[a], "\n")); }
+        if b > 0 { c.append(str("# TYPE ", total, " counter\n", total, counters[b], "\n")); }
+        let text = if order == 0 { str(t, c) } else { str(c, t) };
+        var result = observe_prometheus::Reload { 42, 43 };
+        let rc = observe_prometheus::reload_metrics(text, initial == 1, 10, result);
+        let expected = if a == 4 || b >= 3 { 4 } else if initial == 1 && a == 0 && b == 0 { 0 } else if a == 0 { 6 } else if b == 0 { 7 } else if a == 3 { 8 } else { 0 };
+        let count = if b == 2 { 2 } else { 0 };
+        let post = if expected == 0 { result.updated == seconds[a] && result.successes == count } else { result.updated == 42 && result.successes == 43 };
+        law(n, expected == 0, rc == 0, rc == expected && post); n += 1;
+    } } } }
+    let baseline = observe_prometheus::Reload { 10, 2 };
+    for delta in [-1, 0, 1] { for count in [1, 2, 3] { for ms in [-1, 0, 5000, 119999, 120000, 120001] {
+        let doc = str("# TYPE ", gauge, " gauge\n", gauge, " ", 10 + delta, "\n# TYPE ", total, " counter\n", total, "{status=\"success\"} ", count, "\n");
+        var output = observe_prometheus::Reload { 42, 43 };
+        let code = observe_prometheus::poll_reload(doc, 11, ms, baseline, output);
+        let want = if ms < 0 { 4 } else if ms >= 120000 { 10 } else if delta == 1 && count == 3 { 0 } else { 9 };
+        let keep = if want == 0 { output.updated == 11 && output.successes == 3 } else { output.updated == 42 && output.successes == 43 };
+        law(n, want == 0, code == 0, code == want && keep); n += 1;
+    } } }
 }

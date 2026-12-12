@@ -37,5 +37,29 @@ fn main() {
     for i in 126 { assert(observe_prometheus::observe(registry, 0, str("node", i), false, 0)); }
     assert(!observe_prometheus::observe(registry, 0, "extra", false, 0) && registry.durations.len == 128);
     assert(observe_prometheus::observe(registry, 0, "lb", true, 0) && registry.durations[1].total == 25001);
+    let gauge = "apiserver_encryption_config_controller_automatic_reload_last_timestamp_seconds";
+    let total = "apiserver_encryption_config_controller_automatic_reloads_total";
+    var data = str("# HELP other unrelated\nother 5\n# TYPE ", gauge, " gauge\n", gauge, "{status=\"failure\"} 1.001e+02\n", gauge, "{status=\"success\"} 80\n");
+    data.append(str("# TYPE ", total, " counter\n", total, "{status=\"success\",server=\"a\"} 2\n", total, "{status=\"failure\"} 5\n", total, "{id=\"b,\\\"中\\n\", status = \"success\"} 7 999\n"));
+    var result = observe_prometheus::Reload { .. };
+    assert(observe_prometheus::reload_metrics(data, false, 100, result) == 0);
+    assert(result.updated == 100 && result.successes == 7);
+    assert(observe_prometheus::reload_metrics(data, false, 99, result) == 8);
+    let bad = [" -1\n", " 1e999\n", " 9223372036854775808\n", " 2", "{status=\"x\\q\"} 1\n", "{status=\"success\"} 1 2 3\n", "{x=\"unfinished} 7\n", "{x=\"a\",x=\"b\"} 2\n", " 2.1.2\n"];
+    for row in bad {
+        assert(observe_prometheus::reload_metrics(str(data, total, row), false, 100, result) == 4);
+        assert(result.updated == 100 && result.successes == 7);
+    }
+    assert(observe_prometheus::reload_metrics(str("# TYPE ", total, " gauge\n", total, " 1\n"), true, 100, result) == 4);
+    assert(observe_prometheus::reload_metrics(str(gauge, " 7\n"), true, 100, result) == 4);
+    assert(observe_prometheus::reload_metrics("other 1\n", true, 100, result) == 0);
+    assert(result.updated == 0 && result.successes == 0);
+    let baseline = observe_prometheus::Reload { 99, 6 };
+    assert(observe_prometheus::poll_reload("", 100, 0, baseline, result) == 9);
+    assert(observe_prometheus::poll_reload(data, 99, 5000, baseline, result) == 8);
+    assert(observe_prometheus::poll_reload(data, 100, 120000, baseline, result) == 10);
+    assert(result.updated == 0 && result.successes == 0);
+    assert(observe_prometheus::poll_reload(data, 100, 119999, baseline, result) == 0);
+    assert(result.updated == 100 && result.successes == 7);
     print("E2E OK");
 }
