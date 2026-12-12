@@ -24,3 +24,11 @@ Registry 空值可用。用以下接口更新，调用方串行访问，不直�
 - gather(r, limit, out) 输出 Prometheus 文本 0.0.4。同族仅一条 HELP 和 TYPE。单次上限为调用者预算与 4 MiB 中较小者。成功返回 0 并替换 out，预算不足返回 3 并保留旧输出。把结果交给 serve_metrics 处理一次 HTTP/1.1 请求。
 
 未包含进程全局注册、并发写入、TLS、OpenMetrics、自动采集或动态发现。调用方负责事件采集和服务端调度。
+
+## API Server 配置重载指标
+
+reload_metrics(data, initial, now, result) 从最多 8 MiB 的 UTF-8 指标文本读取自动重载时间和次数。now 为当前 Unix 秒。成功返回 0，将 Reload.updated 设为首个时间戳 gauge 的整数秒，将 Reload.successes 设为最后一条 status="success" 的 counter 整数值。只有失败计数时成功次数为 0。首次抓取且两族都缺失时返回两个零。
+
+目标族要求标准 # TYPE 声明、传统标识符、至多 64 个不重复的标签、有限非负数且小于 2 的 63 次方，允许科学计数法和可选毫秒时间戳。数值先按 f64 解析再向零取整。语法或类型错误返回 4，缺时间或次数返回 6 或 7，时间超前返回 8。仅解析目标族，其他行跳过，不承担完整 expfmt 校验。
+
+poll_reload(data, now, elapsed_ms, baseline, result) 判断本轮抓取结果。基准值固定，单调时钟经过 120000 毫秒返回 10。指标缺失或时间与成功次数未同时严格增长时返回 9。调用方负责首次立即采集、等待 5 秒后重试及网络错误处理。两接口均只在返回 0 时替换 result。
