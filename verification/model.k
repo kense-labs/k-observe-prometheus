@@ -22,4 +22,48 @@ fn main() {
         let gold = str("# TYPE t histogram\nt_bucket{le=\"0.001\"} ", left, "\nt_bucket{le=\"0.002\"} ", right, "\nt_bucket{le=\"+Inf\"} ", total, "\nt_sum 0\nt_count ", total, "\n");
         law(n, ok, rc == 0, if ok { out[..] == gold[..] } else { out.len == 0 }); n += 1;
     } } }
+    let limits = [1000000, 2000000, 4000000, 8000000, 16000000, 32000000, 64000000, 128000000, 256000000, 512000000, 1024000000, 2048000000, 4096000000, 8192000000, 16384000000];
+    for family in 7 { for index in 15 { for offset in 3 {
+        let scale = if family == 0 { 1 } else { 8 };
+        let elapsed = scale * limits[index] + offset - 1;
+        var d = observe_prometheus::Duration { family: family, name: "", failed: false, .. };
+        let ok = observe_prometheus::record(d, elapsed);
+        var post = d.total == 1 && d.nanos == elapsed;
+        for i in 15 { post = post && d.counts[i] == (if i > index || (i == index && offset <= 1) { 1 } else { 0 }); }
+        law(n, true, ok, post); n += 1;
+    } } }
+    for state in 10 { for count in 3 { for same in 2 {
+        var registry = observe_prometheus::Registry { .. };
+        assert(observe_prometheus::backend(registry, "a", "s", 6, 4));
+        let key = if same == 1 { "a" } else { "b" };
+        let want = state > 0 && state < 9 && count > 0;
+        let ok = observe_prometheus::backend(registry, key, "s", state - 1, count - 1);
+        let added = same == 0 && want;
+        var post = registry.servers.len == (if added { 2 } else { 1 });
+        if !want || added { post = post && registry.servers[0].state == 6 && registry.servers[0].connections == 4; }
+        if want {
+            let item = registry.servers[registry.servers.len - 1];
+            post = post && item.state == state - 1 && item.connections == count - 1;
+        }
+        let deleted = observe_prometheus::remove_backend(registry, key, "s");
+        post = post && deleted == (same == 1 || want) && registry.servers.len == 1 - same;
+        law(n, want, ok, post); n += 1;
+    } } }
+    let maximum = 9223372036854775807;
+    for time in [0, 1, maximum - 1, maximum] { for extra in [-1, 0, 1, 2] { for full in 2 {
+        let total = if full == 1 { maximum } else { 1 };
+        var d = observe_prometheus::Duration { family: 1, name: "", failed: true, nanos: time, total: total, .. };
+        let expected = full == 0 && extra >= 0 && extra <= maximum - time;
+        let ok = observe_prometheus::record(d, extra);
+        let post = if expected { d.total == 2 && d.nanos == time + extra && d.counts[0] == 1 } else { d.total == total && d.nanos == time && d.counts[0] == 0 };
+        law(n, expected, ok, post); n += 1;
+    } } }
+    let inputs = [-maximum - 1, -1250000000, -1000000000, -999999999, -1, 0, 1, 999999999, 1000000000, 1250000000, maximum];
+    let expected_ns = ["-9223372036.854775808", "-1.25", "-1", "-0.999999999", "-0.000000001", "0", "0.000000001", "0.999999999", "1", "1.25", "9223372036.854775807"];
+    for i in inputs.len {
+        var registry = observe_prometheus::Registry { .. };
+        let ok = observe_prometheus::certificate(registry, "CN=agent", "", inputs[i]);
+        var data = str(""); let rc = observe_prometheus::gather(registry, 1024, data);
+        law(n, true, ok && rc == 0, ends_with(data, str("} ", expected_ns[i], "\n"))); n += 1;
+    }
 }

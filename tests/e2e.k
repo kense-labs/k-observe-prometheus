@@ -17,5 +17,25 @@ fn main() {
     assert(observe_prometheus::serve_metrics(peer, 1000, text) == 0);
     var r = str(""); loop { let n = net::read(fd, r, 128); assert(n >= 0); if n == 0 { break; } }
     assert(starts_with(r, "HTTP/1.1 200") && ends_with(r, text));
+    var registry = observe_prometheus::Registry { .. };
+    assert(!observe_prometheus::observe(registry, 0, "", true, 1));
+    assert(!observe_prometheus::observe(registry, 1, "wrong", false, 1));
+    assert(!observe_prometheus::observe(registry, 7, "", false, 1));
+    assert(!observe_prometheus::observe(registry, 1, "", false, -1) && registry.durations.len == 0);
+    for i in 50000 { assert(observe_prometheus::observe(registry, 0, "lb", i % 2 == 1, 1000000 + i % 2)); }
+    assert(registry.durations.len == 2 && registry.durations[0].total == 25000 && registry.durations[1].total == 25000);
+    assert(registry.durations[0].counts[0] == 25000 && registry.durations[1].counts[0] == 0);
+    assert(observe_prometheus::backend(registry, "lb", "node", 7, 1));
+    assert(!observe_prometheus::backend(registry, "lb", "node", 8, 3));
+    assert(observe_prometheus::certificate(registry, "CN=a", "server", -1250000000));
+    var open = str(""); assert(observe_prometheus::gather(registry, 4194304, open) == 0);
+    assert(find(open, "k3s_certificate_expiration_seconds{subject=\"CN=a\",usages=\"server\"} -1.25\n") >= 0);
+    var saved = str("unchanged"); assert(observe_prometheus::gather(registry, open.len - 1, saved) == 3 && saved == "unchanged");
+    assert(observe_prometheus::gather(registry, open.len, saved) == 0 && saved == open);
+    assert(observe_prometheus::remove_backend(registry, "lb", "node") && !observe_prometheus::remove_backend(registry, "lb", "node"));
+    assert(observe_prometheus::gather(registry, 4194304, saved) == 0 && find(saved, "loadbalancer_server_") < 0);
+    for i in 126 { assert(observe_prometheus::observe(registry, 0, str("node", i), false, 0)); }
+    assert(!observe_prometheus::observe(registry, 0, "extra", false, 0) && registry.durations.len == 128);
+    assert(observe_prometheus::observe(registry, 0, "lb", true, 0) && registry.durations[1].total == 25001);
     print("E2E OK");
 }
