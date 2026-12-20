@@ -28,10 +28,15 @@ fn main() {
     assert(observe_prometheus::backend(registry, "lb", "node", 7, 1));
     assert(!observe_prometheus::backend(registry, "lb", "node", 8, 3));
     assert(observe_prometheus::certificate(registry, "CN=a", "server", -1250000000));
+    var reg2 = observe_prometheus::Registry { .. }; var open2 = str("");
+    assert(observe_prometheus::observe(reg2, 1, "", true, 100) && observe_prometheus::gather(reg2, 4194304, open2) == 0);
+    assert(observe_prometheus::expose_metrics("emoji", [observe_prometheus::Label { "k", "😀" }], 1, false, 1, 4096, text) == 0);
     var open = str(""); assert(observe_prometheus::gather(registry, 4194304, open) == 0);
     assert(find(open, "k3s_certificate_expiration_seconds{subject=\"CN=a\",usages=\"server\"} -1.25\n") >= 0);
     var saved = str("unchanged"); assert(observe_prometheus::gather(registry, open.len - 1, saved) == 3 && saved == "unchanged");
     assert(observe_prometheus::gather(registry, open.len, saved) == 0 && saved == open);
+    assert(observe_prometheus::backend(registry, "lb", "node", 5, 2));
+    assert(observe_prometheus::certificate(registry, "CN=a", "server", 1000));
     assert(observe_prometheus::remove_backend(registry, "lb", "node") && !observe_prometheus::remove_backend(registry, "lb", "node"));
     assert(observe_prometheus::gather(registry, 4194304, saved) == 0 && find(saved, "loadbalancer_server_") < 0);
     for i in 126 { assert(observe_prometheus::observe(registry, 0, str("node", i), false, 0)); }

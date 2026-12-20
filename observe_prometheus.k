@@ -166,7 +166,9 @@ fn emit_duration(d: const Duration&, data: u8[>..]&) -> bool {
     let status = Label { "status", if d.failed { "error" } else { "success" } };
     if d.family == 0 {
         if !attributes([Label { "name", d.name[..] }, status], true, attrs) { return false; }
-    } else if !attributes([status], true, attrs) { return false; }
+    } else {
+        let _ = attributes([status], true, attrs);
+    }
     var last = 0;
     if d.total < 1 || d.nanos < 0 { return false; }
     for i in 15 {

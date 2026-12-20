@@ -1,6 +1,6 @@
 package {
     name = "observe_prometheus"
-    version = "0.2.0"
+    version = "0.2.1"
     license = "MIT"
     edition = "2026"
     description = "K0827 K 指标文本暴露 (开发与运维 / 可观测性)"
