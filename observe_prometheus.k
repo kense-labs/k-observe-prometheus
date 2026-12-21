@@ -4,10 +4,10 @@ import .internal.metric_utf8;
 import net;
 import os;
 struct Label { key: u8[..128], value: u8[..512] }
-fn prometheus_diagnostic(rc: i64) -> const u8[:] {
+inline fn prometheus_diagnostic(rc: i64) -> const u8[:] {
     if rc == 0 { return "ok"; } if rc == 1 { return "invalid metric or label"; } if rc == 2 { return "inconsistent histogram"; } if rc == 3 { return "output budget exceeded"; } if rc == 4 { return "invalid scrape"; } if rc == 6 { return "missing reload timestamp"; } if rc == 7 { return "missing reload counter"; } if rc == 8 { return "reload clock ahead"; } if rc == 9 { return "reload pending"; } if rc == 10 { return "reload timeout"; } return "transport failed";
 }
-fn identifier(s: const u8[:], metric: bool) -> bool {
+inline fn identifier(s: const u8[:], metric: bool) -> bool {
     if s.len == 0 || s.len > 255 || (!metric && starts_with(s, "__")) { return false; }
     for i in s.len { let c = s[i]; if !(c == 95 || (metric && c == 58) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (i > 0 && c >= 48 && c <= 57)) { return false; } } return true;
 }
@@ -23,12 +23,12 @@ fn attributes(labels: const Label[:], hist: bool, buf: u8[>..]&) -> bool {
     }
     return true;
 }
-fn seconds(us: i64, buf: u8[>..]&) {
+inline fn seconds(us: i64, buf: u8[>..]&) {
     buf.append(str(us / 1000000)); var remainder = us % 1000000;
     if remainder == 0 { return; } buf.push(46);
     var scale = 100000; while remainder > 0 { buf.push((48 + remainder / scale) as u8); remainder %= scale; scale /= 10; }
 }
-fn sample(name: const u8[:], suffix: const u8[:], attrs: const u8[:], bound: const u8[:], value: const u8[:], stamp: i64, buf: u8[>..]&) {
+inline fn sample(name: const u8[:], suffix: const u8[:], attrs: const u8[:], bound: const u8[:], value: const u8[:], stamp: i64, buf: u8[>..]&) {
     buf.append(name); buf.append(suffix);
     if attrs.len > 0 || bound.len > 0 {
         buf.push(123); buf.append(attrs);
@@ -37,18 +37,18 @@ fn sample(name: const u8[:], suffix: const u8[:], attrs: const u8[:], bound: con
     }
     buf.push(32); buf.append(value); if stamp >= 0 { buf.append(str(" ", stamp)); } buf.push(10);
 }
-fn publish(buf: const u8[:], limit: i64, out: u8[>..]&) -> i64 {
+inline fn publish(buf: const u8[:], limit: i64, out: u8[>..]&) -> i64 {
     if limit < out.len || buf.len > limit - out.len { return 3; }
     out.append(buf); return 0;
 }
 // Emit one complete metric family. The caller owns the scrape buffer.
-fn expose_metrics(name: const u8[:], labels: const Label[:], value: i64, counter: bool, stamp: i64, limit: i64, out: u8[>..]&) -> i64 {
+inline fn expose_metrics(name: const u8[:], labels: const Label[:], value: i64, counter: bool, stamp: i64, limit: i64, out: u8[>..]&) -> i64 {
     var attrs = str("");
     if !identifier(name, true) || !attributes(labels, false, attrs) || stamp < -1 || (counter && value < 0) { return 1; }
     var buf = str("# TYPE ", name, if counter { " counter\n" } else { " gauge\n" });
     sample(name, "", attrs, "", str(value), stamp, buf); return publish(buf, limit, out);
 }
-fn histogram(name: const u8[:], labels: const Label[:], bounds: const i64[:], counts: const i64[:], total: i64, sum_us: i64, stamp: i64, limit: i64, out: u8[>..]&) -> i64 {
+inline fn histogram(name: const u8[:], labels: const Label[:], bounds: const i64[:], counts: const i64[:], total: i64, sum_us: i64, stamp: i64, limit: i64, out: u8[>..]&) -> i64 {
     var attrs = str(""); if !identifier(name, true) || !attributes(labels, true, attrs) || stamp < -1 { return 1; }
     if bounds.len == 0 || bounds.len != counts.len || counts.len > 32 || sum_us < 0 || total < 0 || (total == 0 && sum_us != 0) { return 2; }
     var buf = str("# TYPE ", name, " histogram\n");
@@ -84,7 +84,7 @@ struct Duration {
 root struct Registry {
     servers: Backend[>..] = [], certificates: Expiry[>..] = [], durations: Duration[>..] = [],
 }
-fn label_value(s: const u8[:]) -> bool {
+inline fn label_value(s: const u8[:]) -> bool {
     return s.len <= 512 && !contains(s, 0) && !contains(s, 13) && metric_utf8::valid(s);
 }
 fn backend(r: Registry&, name: const u8[:], server: const u8[:], state: i64, connections: i64) -> bool {
@@ -116,19 +116,19 @@ fn certificate(r: Registry&, subject: const u8[:], usages: const u8[:], remainin
     if r.certificates.len >= 1024 { return false; }
     r.certificates.push(Expiry { subject, usages, remaining_ns }); return true;
 }
-fn metric_name(id: i64) -> const u8[:] {
+inline fn metric_name(id: i64) -> const u8[:] {
     let names = ["k3s_loadbalancer_dial_duration_seconds", "k3s_etcd_snapshot_save_duration_seconds", "k3s_etcd_snapshot_save_local_duration_seconds", "k3s_etcd_snapshot_save_s3_duration_seconds", "k3s_etcd_snapshot_reconcile_duration_seconds", "k3s_etcd_snapshot_reconcile_local_duration_seconds", "k3s_etcd_snapshot_reconcile_s3_duration_seconds", "k3s_loadbalancer_server_connections", "k3s_loadbalancer_server_health", "k3s_certificate_expiration_seconds"];
     return if id >= 0 && id < names.len { names[id] } else { "" };
 }
-fn metric_help(id: i64) -> const u8[:] {
+inline fn metric_help(id: i64) -> const u8[:] {
     let help = ["Time to dial a load balancer backend in seconds.", "Time to complete an etcd snapshot in seconds.", "Time to save an etcd snapshot locally in seconds.", "Time to upload an etcd snapshot to S3 in seconds.", "Time to reconcile the etcd snapshot list in seconds.", "Time to list local snapshots in seconds.", "Time to list S3 snapshots in seconds.", "Open connections to a load balancer backend.", "Backend state from 0 (invalid) through 7 (active).", "Seconds remaining before certificate expiry."];
     return if id >= 0 && id < help.len { help[id] } else { "" };
 }
-fn boundary(family: i64, index: i64) -> i64 {
+inline fn boundary(family: i64, index: i64) -> i64 {
     if family < 0 || family > 6 || index < 0 || index >= 15 { return -1; }
     return (if family == 0 { 1000000 } else { 8000000 }) << index;
 }
-fn record(d: Duration&, elapsed: i64) -> bool {
+inline fn record(d: Duration&, elapsed: i64) -> bool {
     if elapsed < 0 || d.family < 0 || d.family > 6 || d.total < 0 || d.total == 9223372036854775807 || d.nanos < 0 || elapsed > 9223372036854775807 - d.nanos { return false; }
     var last = 0;
     for count in d.counts { if count < last || count > d.total { return false; } last = count; }
@@ -146,7 +146,7 @@ fn observe(r: Registry&, family: i64, name: const u8[:], failed: bool, elapsed: 
     if r.durations.len >= 128 || !record(next, elapsed) { return false; }
     r.durations.push(next); return true;
 }
-fn decimal_ns(ns: i64) -> u8[>..] {
+inline fn decimal_ns(ns: i64) -> u8[>..] {
     var data = str("");
     if ns < 0 { data.push('-'); }
     let whole = ns / 1000000000; var part = ns - whole * 1000000000;
@@ -157,11 +157,11 @@ fn decimal_ns(ns: i64) -> u8[>..] {
     while part > 0 { data.push((48 + part / scale) as u8); part %= scale; scale /= 10; }
     return data;
 }
-fn heading(id: i64, data: u8[>..]&) {
+inline fn heading(id: i64, data: u8[>..]&) {
     let name = metric_name(id);
     data.append(str("# HELP ", name, " ", metric_help(id), "\n# TYPE ", name, if id < 7 { " histogram\n" } else { " gauge\n" }));
 }
-fn emit_duration(d: const Duration&, data: u8[>..]&) -> bool {
+inline fn emit_duration(d: const Duration&, data: u8[>..]&) -> bool {
     let name = metric_name(d.family); var attrs = str("");
     let status = Label { "status", if d.failed { "error" } else { "success" } };
     if d.family == 0 {
@@ -215,7 +215,7 @@ fn gather(r: const Registry&, limit: i64, out: u8[>..]&) -> i64 {
 
 struct Reload { updated: i64 = 0, successes: i64 = 0 }
 
-fn blank(c: u8) -> bool { return c == 32 || c == 9; }
+inline fn blank(c: u8) -> bool { return c == 32 || c == 9; }
 fn spaces(row: const u8[:], pos: i64) -> i64 {
     var i = pos; while i < row.len && blank(row[i]) { i += 1; } return i;
 }
@@ -331,7 +331,7 @@ fn reload_metrics(data: const u8[:], initial: bool, now: i64, result: Reload&) -
 }
 
 // One attempt. The caller owns the monotonic clock, sleep and transport.
-fn poll_reload(data: const u8[:], now: i64, elapsed_ms: i64, baseline: Reload, result: Reload&) -> i64 {
+inline fn poll_reload(data: const u8[:], now: i64, elapsed_ms: i64, baseline: Reload, result: Reload&) -> i64 {
     if elapsed_ms < 0 || baseline.updated < 0 || baseline.successes < 0 { return 4; }
     if elapsed_ms >= 120000 { return 10; }
     var candidate = Reload { .. };
